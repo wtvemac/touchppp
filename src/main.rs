@@ -1,5 +1,7 @@
 // By: Eric MacDonald (eMac)
 
+// NOTE: the amount of boxes this supports is causing this code to be messy. Need to clean this up so it scales better vs the simple implementation I glued onto.
+
 use clap::Parser;
 use log;
 use clap_verbosity_flag::Verbosity;
@@ -21,6 +23,7 @@ const MSNTV2_DISCONNECT_DELAY_MS: u64 = 2000;
 // The line feed and carriage return chars are used to mark the end of the command string and to begin parsing.
 const CCHAR_LINE_FEED: u8 = 0x0a;
 const CCHAR_CARRIAGE_RETURN: u8 = 0x0d;
+const CCHAR_NULL: u8 = 0x00;
 
 // Only certain characters are interpreted as command text.
 // I'm using character ranges for this. I might implement something better at some point.
@@ -251,7 +254,7 @@ async fn start_ppp_loop(mame: &mut TcpStream, local_program_command: &String, pp
     Ok((mame_to_ppp_copied_bytes, ppp_to_mame_copied_bytes))
 }
 
-async fn send_result(mame: &mut TcpStream, short_code: &[u8], lookup_long_result: bool, leading_white_space: bool) -> Result<(), std::io::Error> {
+async fn send_result(mame: &mut TcpStream, short_code: &[u8], is_rockwell: bool, lookup_long_result: bool, leading_white_space: bool) -> Result<(), std::io::Error> {
     let mame_socket_address = mame.peer_addr()?.to_string();
 
     if leading_white_space {
@@ -262,95 +265,146 @@ async fn send_result(mame: &mut TcpStream, short_code: &[u8], lookup_long_result
     }
 
     if lookup_long_result {
-        let long_result: &[u8] = match short_code {
-            b"0" => b"OK",
-            b"1" => b"CONNECT",
-            b"2" => b"RING",
-            b"3" => b"NO CARRIER",
-            b"4" => b"ERROR",
-            b"5" => b"CONNECT 1200",
-            b"6" => b"NO DIALTONE",
-            b"7" => b"BUSY",
-            b"8" => b"NO ANSWER",
-            b"9" => b"CONNECT 0600",
-            b"10" => b"CONNECT 2400",
-            b"11" => b"CONNECT 4800",
-            b"12" => b"CONNECT 9600",
-            b"13" => b"CONNECT 7200",
-            b"14" => b"CONNECT 12000",
-            b"15" => b"CONNECT 14400",
-            b"16" => b"CONNECT 19200",
-            b"17" => b"CONNECT 38400",
-            b"18" => b"CONNECT 57600",
-            b"19" => b"CONNECT 115200",
-            b"20" => b"CONNECT 230400",
-            b"22" => b"CONNECT 75TX/1200RX",
-            b"23" => b"CONNECT 1200TX/75RX",
-            b"24" => b"DELAYED",
-            b"32" => b"BLACKLISTED",
-            b"33" => b"FAX",
-            b"35" => b"DATA",
-            b"40" => b"CARRIER 300",
-            b"44" => b"CARRIER 1200/75",
-            b"45" => b"CARRIER 75/1200",
-            b"46" => b"CARRIER 1200",
-            b"47" => b"CARRIER 2400",
-            b"48" => b"CARRIER 4800",
-            b"49" => b"CARRIER 7200",
-            b"50" => b"CARRIER 9600",
-            b"51" => b"CARRIER 12000",
-            b"52" => b"CARRIER 14400",
-            b"53" => b"CARRIER 16800",
-            b"54" => b"CARRIER 19200",
-            b"55" => b"CARRIER 21600",
-            b"56" => b"CARRIER 24000",
-            b"57" => b"CARRIER 26400",
-            b"58" => b"CARRIER 28800",
-            b"59" => b"CONNECT 16800",
-            b"61" => b"CONNECT 21600",
-            b"62" => b"CONNECT 24000",
-            b"63" => b"CONNECT 26400",
-            b"64" => b"CONNECT 28800",
-            b"66" => b"COMPRESSION: CLASS 5",
-            b"67" => b"COMPRESSION: V.42 bis",
-            b"69" => b"COMPRESSION: NONE",
-            b"70" => b"PROTOCOL: NONE",
-            b"77" => b"PROTOCOL: LAPM",
-            b"78" => b"CARRIER 31200",
-            b"79" => b"CARRIER 33600",
-            b"80" => b"PROTOCOL: ALT",
-            b"81" => b"PROTOCOL: ALT-CELLULAR",
-            b"84" => b"CONNECT 33600",
-            b"91" => b"CONNECT 31200",
-            b"150" => b"CARRIER 32000",
-            b"151" => b"CARRIER 34000",
-            b"152" => b"CARRIER 36000",
-            b"153" => b"CARRIER 38000",
-            b"154" => b"CARRIER 40000",
-            b"155" => b"CARRIER 42000",
-            b"156" => b"CARRIER 44000",
-            b"157" => b"CARRIER 46000",
-            b"158" => b"CARRIER 48000",
-            b"159" => b"CARRIER 50000",
-            b"160" => b"CARRIER 52000",
-            b"161" => b"CARRIER 54000",
-            b"162" => b"CARRIER 56000",
-            b"165" => b"CONNECT 32000",
-            b"166" => b"CONNECT 34000",
-            b"167" => b"CONNECT 36000",
-            b"168" => b"CONNECT 38000",
-            b"169" => b"CONNECT 40000",
-            b"170" => b"CONNECT 42000",
-            b"171" => b"CONNECT 44000",
-            b"172" => b"CONNECT 46000",
-            b"173" => b"CONNECT 48000",
-            b"174" => b"CONNECT 50000",
-            b"175" => b"CONNECT 52000",
-            b"176" => b"CONNECT 54000",
-            b"177" => b"CONNECT 56000",
-            b"+F4" => b"+FCERROR",
-            b"V69420_WEBTV-K56_DLP" => b"V69420_WEBTV-K56_DLP",
-            _ => b"OK"
+        let long_result: &[u8] = if is_rockwell {
+            match short_code {
+                b"0" => b"OK",
+                b"1" => b"CONNECT",
+                b"2" => b"RING",
+                b"3" => b"NO CARRIER",
+                b"4" => b"ERROR",
+                b"5" => b"CONNECT 1200",
+                b"6" => b"NO DIALTONE",
+                b"7" => b"BUSY",
+                b"8" => b"NO ANSWER",
+                b"9" => b"CONNECT 0600",
+                b"10" => b"CONNECT 2400",
+                b"11" => b"CONNECT 4800",
+                b"12" => b"CONNECT 9600",
+                b"13" => b"CONNECT 7200",
+                b"14" => b"CONNECT 12000",
+                b"15" => b"CONNECT 14400",
+                b"16" => b"CONNECT 19200",
+                b"17" => b"CONNECT 38400",
+                b"18" => b"CONNECT 57600",
+                b"19" => b"CONNECT 115200",
+                b"20" => b"CONNECT 230400",
+                b"22" => b"CONNECT 75TX/1200RX",
+                b"23" => b"CONNECT 1200TX/75RX",
+                b"24" => b"DELAYED",
+                b"32" => b"BLACKLISTED",
+                b"33" => b"FAX",
+                b"35" => b"DATA",
+                b"40" => b"CARRIER 300",
+                b"44" => b"CARRIER 1200/75",
+                b"45" => b"CARRIER 75/1200",
+                b"46" => b"CARRIER 1200",
+                b"47" => b"CARRIER 2400",
+                b"48" => b"CARRIER 4800",
+                b"49" => b"CARRIER 7200",
+                b"50" => b"CARRIER 9600",
+                b"51" => b"CARRIER 12000",
+                b"52" => b"CARRIER 14400",
+                b"53" => b"CARRIER 16800",
+                b"54" => b"CARRIER 19200",
+                b"55" => b"CARRIER 21600",
+                b"56" => b"CARRIER 24000",
+                b"57" => b"CARRIER 26400",
+                b"58" => b"CARRIER 28800",
+                b"59" => b"CONNECT 16800",
+                b"61" => b"CONNECT 21600",
+                b"62" => b"CONNECT 24000",
+                b"63" => b"CONNECT 26400",
+                b"64" => b"CONNECT 28800",
+                b"66" => b"COMPRESSION: CLASS 5",
+                b"67" => b"COMPRESSION: V.42 bis",
+                b"69" => b"COMPRESSION: NONE",
+                b"70" => b"PROTOCOL: NONE",
+                b"77" => b"PROTOCOL: LAPM",
+                b"78" => b"CARRIER 31200",
+                b"79" => b"CARRIER 33600",
+                b"80" => b"PROTOCOL: ALT",
+                b"81" => b"PROTOCOL: ALT-CELLULAR",
+                b"84" => b"CONNECT 33600",
+                b"91" => b"CONNECT 31200",
+                b"150" => b"CARRIER 32000",
+                b"151" => b"CARRIER 34000",
+                b"152" => b"CARRIER 36000",
+                b"153" => b"CARRIER 38000",
+                b"154" => b"CARRIER 40000",
+                b"155" => b"CARRIER 42000",
+                b"156" => b"CARRIER 44000",
+                b"157" => b"CARRIER 46000",
+                b"158" => b"CARRIER 48000",
+                b"159" => b"CARRIER 50000",
+                b"160" => b"CARRIER 52000",
+                b"161" => b"CARRIER 54000",
+                b"162" => b"CARRIER 56000",
+                b"165" => b"CONNECT 32000",
+                b"166" => b"CONNECT 34000",
+                b"167" => b"CONNECT 36000",
+                b"168" => b"CONNECT 38000",
+                b"169" => b"CONNECT 40000",
+                b"170" => b"CONNECT 42000",
+                b"171" => b"CONNECT 44000",
+                b"172" => b"CONNECT 46000",
+                b"173" => b"CONNECT 48000",
+                b"174" => b"CONNECT 50000",
+                b"175" => b"CONNECT 52000",
+                b"176" => b"CONNECT 54000",
+                b"177" => b"CONNECT 56000",
+                b"+F4" => b"+FCERROR",
+                b"V69420_WEBTV-K56_DLP" => b"V69420_WEBTV-K56_DLP",
+                _ => b"OK"
+            }
+        } else {
+            // Silicon Labs list
+            match short_code {
+                b"0" => b"OK",
+                b"1" => b"CONNECT",
+                b"2" => b"RING",
+                b"3" => b"NO CARRIER",
+                b"4" => b"ERROR",
+                b"5" => b"CONNECT 1200",
+                b"6" => b"NO DIALTONE",
+                b"7" => b"BUSY",
+                b"8" => b"NO ANSWER",
+                b"10" => b"CARRIER 2400",
+                b"11" => b"CARRIER 4800",
+                b"12" => b"CARRIER 9600",
+                b"15" => b"CARRIER 7200",
+                b"16" => b"CARRIER 12000",
+                b"17" => b"CARRIER 14400",
+                b"18" => b"CARRIER 16800",
+                b"19" => b"CARRIER 21600",
+                b"20" => b"CARRIER 24000",
+                b"21" => b"CARRIER 26400",
+                b"22" => b"CARRIER 28800",
+                b"23" => b"CARRIER 31200",
+                b"24" => b"CARRIER 33600",
+                b"51" => b"CARRIER 33600", //
+                b"52" => b"CARRIER 56000", //
+                b"60" => b"CARRIER 32000",
+                b"61" => b"CARRIER 48000",
+                b"63" => b"CARRIER 28000",
+                b"64" => b"CARRIER 29333",
+                b"65" => b"CARRIER 30666",
+                b"66" => b"CARRIER 33333",
+                b"67" => b"CARRIER 34666",
+                b"68" => b"CARRIER 36000",
+                b"69" => b"CARRIER 37333",
+                b"90" => b"CARRIER 38666",
+                b"91" => b"CARRIER 40000",
+                b"92" => b"CARRIER 41333",
+                b"93" => b"CARRIER 42666",
+                b"94" => b"CARRIER 44000",
+                b"95" => b"CARRIER 45333",
+                b"96" => b"CARRIER 46666",
+                b"97" => b"CARRIER 49333",
+                b"98" => b"CARRIER 50666",
+                b"99" => b"CARRIER 52000",
+                b"100" => b"CARRIER 53333",
+                _ => b"OK"
+            }
         };
 
         log::trace!("[>{mame_socket_address}] {:x?}", long_result);
@@ -372,23 +426,38 @@ async fn send_result(mame: &mut TcpStream, short_code: &[u8], lookup_long_result
     Ok(())
 }
 
-async fn send_webtvos_connection_result(mame: &mut TcpStream, is_56k_connect: bool, lookup_long_result: bool, leading_white_space: bool) -> Result<(), std::io::Error> {
+async fn send_rockwell_connection_result(mame: &mut TcpStream, is_56k_connect: bool, lookup_long_result: bool, leading_white_space: bool) -> Result<(), std::io::Error> {
     // Carrier speed doesn't really matter that much with MAME. TouchPPP doesn't throttle the connection either way.
     // But you do see a different "Connected at" message from the OS.
     if is_56k_connect {
-        if let Err(e) = send_result(mame, b"162", lookup_long_result, leading_white_space).await { // CARRIER 56000
+        if let Err(e) = send_result(mame, b"162", true, lookup_long_result, leading_white_space).await { // CARRIER 56000
             return Err(e);
         }
     } else {
-        if let Err(e) = send_result(mame, b"79", lookup_long_result, leading_white_space).await { // CARRIER 33600
+        if let Err(e) = send_result(mame, b"79", true, lookup_long_result, leading_white_space).await { // CARRIER 33600
             return Err(e);
         }
     }
 
-    if let Err(e) = send_result(mame, b"67", lookup_long_result, leading_white_space).await { // COMPRESSION: V.42 bis
+    if let Err(e) = send_result(mame, b"67", true, lookup_long_result, leading_white_space).await { // COMPRESSION: V.42 bis
         return Err(e);
     }
-    if let Err(e) = send_result(mame, b"19", lookup_long_result, leading_white_space).await { // CONNECT 115200
+    if let Err(e) = send_result(mame, b"19", true, lookup_long_result, leading_white_space).await { // CONNECT 115200
+        return Err(e);
+    }
+
+    Ok(())
+}
+
+async fn send_silabs_connection_result(mame: &mut TcpStream, _is_56k_connect: bool, lookup_long_result: bool, leading_white_space: bool) -> Result<(), std::io::Error> {
+
+    // Using 51 so it matches the internal 1800 tellyscript in the UTV dev bootrom (uses silabs result codes) and Minisrv tellyscripts which are built for Rockwell result codes.
+    if let Err(e) = send_result(mame, b"51", false, lookup_long_result, leading_white_space).await { // CARRIER 33600 on silabs or CARRIER 12000 on rockwell
+        return Err(e);
+    }
+
+    // This isn't needed for SiLabs but is needed for Rockwell tellyscripts.
+    if let Err(e) = send_result(mame, b"19", true, lookup_long_result, leading_white_space).await { // CONNECT 115200
         return Err(e);
     }
 
@@ -397,12 +466,12 @@ async fn send_webtvos_connection_result(mame: &mut TcpStream, is_56k_connect: bo
 
 async fn send_wince_connection_result(mame: &mut TcpStream, lookup_long_result: bool, leading_white_space: bool) -> Result<(), std::io::Error> {
     thread::sleep(time::Duration::from_millis(WINCE_COMMAND_DELAY_MS));
-    if let Err(e) = send_result(mame, b"2", lookup_long_result, leading_white_space).await { // RING
+    if let Err(e) = send_result(mame, b"2", true, lookup_long_result, leading_white_space).await { // RING
         return Err(e);
     }
 
     thread::sleep(time::Duration::from_millis(WINCE_COMMAND_DELAY_MS));
-    if let Err(e) = send_result(mame, b"1", lookup_long_result, leading_white_space).await { // CONNECT
+    if let Err(e) = send_result(mame, b"1", true, lookup_long_result, leading_white_space).await { // CONNECT
         return Err(e);
     }
 
@@ -449,6 +518,8 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
             let mut is_56k_connect = false;
             let mut is_webtvos = true;
             let mut is_msntv2 = false;
+            let mut is_utvdev = false;
+            let mut has_dialed: bool = false;
             let mut send_long_result = true;
             let mut echo_command = true;
             let mut loopback_test_mode = false;
@@ -483,7 +554,7 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                     string_buf.push_str(&s);
                 }
 
-                let command_ready = buf[n - 1] == CCHAR_LINE_FEED || buf[n - 1] == CCHAR_CARRIAGE_RETURN;
+                let command_ready = buf[n - 1] == CCHAR_LINE_FEED || buf[n - 1] == CCHAR_CARRIAGE_RETURN || buf[n - 1] == CCHAR_NULL;
                 let at_string: String = string_buf.replace("\x0d", "").replace("\x0a", "");
                 if !command_ready && at_string.contains("+++") {
                     loopback_test_mode = false;
@@ -493,7 +564,7 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                         thread::sleep(time::Duration::from_millis(MSNTV2_DISCONNECT_DELAY_MS));
                     }
 
-                    if let Err(e) = send_result(&mut mame, b"0", send_long_result, true).await { // OK
+                    if let Err(e) = send_result(&mut mame, b"0", !is_utvdev, send_long_result, true).await { // OK
                         log::error!("Can't talk to MAME: error={e}");
                         return;
                     }
@@ -508,6 +579,12 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                     } else if at_string.contains("+MS=11,1") { // Modulation select, 11,1 disables K56flex and V90
                         log::info!("[{mame_socket_address}] Well.. they want me to disable 56k (and think I'm a Rockwell hardmodem)");
                         is_56k_connect = false;
+                    }
+
+                    if at_string.contains("AT*Y254") { // Seems to be used to patch the Si2456 firmware on my dev UTV box.
+                        // Using a blanket "is_utvdev" since I only know one UTV dev box. Can change in the future.
+                        is_utvdev = true;
+                        has_dialed = false;
                     }
 
                     // Windows CE's Unimodem sends F0 at the start, while WebTV OS's TellyScripts does not.
@@ -533,17 +610,19 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
 
                     if at_string.contains("E1") { // echo mode on
                         echo_command = true;
+                        has_dialed = false;
                     } else if at_string.contains("E0") { // echo mode off
                         echo_command = false;
+                        has_dialed = false;
                     }
 
                     if at_string.contains("I0") { // Product id
-                        if let Err(e) = send_result(&mut mame, b"56000", false, false).await {
+                        if let Err(e) = send_result(&mut mame, b"56000", !is_utvdev, false, false).await {
                             log::error!("Can't talk to MAME: error={e}");
                             return;
                         }
                     } else if at_string.contains("I2") { // Firmware ROM checksum verify
-                        if let Err(e) = send_result(&mut mame, b"0", send_long_result, false).await { // OK
+                        if let Err(e) = send_result(&mut mame, b"0", !is_utvdev, send_long_result, false).await { // OK
                             log::error!("Can't talk to MAME: error={e}");
                             return;
                         }
@@ -551,7 +630,7 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                         send_long_result = true;
                         echo_command = true;
                         loopback_test_mode = false;
-                        if let Err(e) = send_result(&mut mame, b"0", send_long_result, true).await { // OK
+                        if let Err(e) = send_result(&mut mame, b"0", !is_utvdev, send_long_result, true).await { // OK
                             log::error!("Can't talk to MAME: error={e}");
                             return;
                         }
@@ -559,24 +638,26 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                         log::info!("[{mame_socket_address}] They think we're a 56k modem so turning 56k on!");
                         is_56k_modem = true;
                         is_56k_connect = true;
-                        if let Err(e) = send_result(&mut mame, b"V69420_WEBTV-K56_DLP", false, true).await {
+                        if let Err(e) = send_result(&mut mame, b"V69420_WEBTV-K56_DLP", !is_utvdev, false, true).await {
                             log::error!("Can't talk to MAME: error={e}");
                             return;
                         }
                     } else if at_string.contains("AT&T1") { // Analog loopback test
                         loopback_test_mode = true;
-                        if let Err(e) = send_result(&mut mame, b"64", send_long_result, false).await { // CONNECT 28800
+                        if let Err(e) = send_result(&mut mame, b"64", !is_utvdev, send_long_result, false).await { // CONNECT 28800
                             log::error!("Can't talk to MAME: error={e}");
                             return;
                         }
                     // DT or DP in the string means a dial command.
                     } else if at_string.contains("DT") || at_string.contains("DP") { // Dial string
+                        has_dialed = true;
+
                         if at_string.contains("18006138199") || at_string.contains("18004653537") { // Dialing the 1800 number should never connect as 56k
                             is_56k_connect = false;
                         }
 
                         if is_msntv2 {
-                            if let Err(e) = send_webtvos_connection_result(&mut mame, is_56k_modem && is_56k_connect, send_long_result, false).await {
+                            if let Err(e) = send_rockwell_connection_result(&mut mame, is_56k_modem && is_56k_connect, send_long_result, false).await {
                                 log::error!("Can't talk to MAME: error={e}");
                                 return;
                             }
@@ -588,7 +669,7 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
 
                             thread::sleep(time::Duration::from_millis(MSNTV2_DISCONNECT_DELAY_MS));
 
-                            if let Err(e) = send_result(&mut mame, b"0", send_long_result, false).await { // OK
+                            if let Err(e) = send_result(&mut mame, b"0", !is_utvdev, send_long_result, false).await { // OK
                                 log::error!("Can't talk to MAME: error={e}");
                                 return;
                             }
@@ -603,14 +684,14 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                                 return;
                             }
                         } else {
-                            if let Err(e) = send_result(&mut mame, b"0", send_long_result, false).await { // OK
+                            if let Err(e) = send_result(&mut mame, b"0", !is_utvdev, send_long_result, false).await { // OK
                                 log::error!("Can't talk to MAME: error={e}");
                                 return;
                             }
                         }
                     // ATD standalone is the request to go into data mode.
                     } else if at_string.ends_with("TD") { // ATD, go into data mode
-                        if let Err(e) = send_webtvos_connection_result(&mut mame, is_56k_modem && is_56k_connect, send_long_result, false).await {
+                        if let Err(e) = send_rockwell_connection_result(&mut mame, is_56k_modem && is_56k_connect, send_long_result, false).await {
                             log::error!("Can't talk to MAME: error={e}");
                             return;
                         }
@@ -622,8 +703,18 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                             }
                         }
                     // All other command strings
+                    } else if at_string.contains("AT") && is_utvdev && has_dialed {
+                        if let Err(e) = send_silabs_connection_result(&mut mame, is_56k_modem && is_56k_connect, send_long_result, false).await {
+                            log::error!("Can't talk to MAME: error={e}");
+                            return;
+                        }
+
+                        if let Err(e) = start_ppp_loop(&mut mame, &local_program_command, &remote_socket_address).await {
+                            log::error!("Error in PPP loop: error={e}");
+                            return;
+                        }
                     } else {
-                        if let Err(e) = send_result(&mut mame, b"0", send_long_result, true).await { // OK
+                        if let Err(e) = send_result(&mut mame, b"0", !is_utvdev, send_long_result, true).await { // OK
                             log::error!("Can't talk to MAME: error={e}");
                             return;
                         }
