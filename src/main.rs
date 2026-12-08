@@ -403,6 +403,7 @@ async fn send_result(mame: &mut TcpStream, short_code: &[u8], is_rockwell: bool,
                 b"98" => b"CARRIER 50666",
                 b"99" => b"CARRIER 52000",
                 b"100" => b"CARRIER 53333",
+                b"AT\\T" => b"AT\\T",
                 _ => b"OK"
             }
         };
@@ -645,6 +646,12 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                     } else if at_string.contains("AT&T1") { // Analog loopback test
                         loopback_test_mode = true;
                         if let Err(e) = send_result(&mut mame, b"64", !is_utvdev, send_long_result, false).await { // CONNECT 28800
+                            log::error!("Can't talk to MAME: error={e}");
+                            return;
+                        }
+                    // SiLabs AT string
+                    } else if at_string.contains("AT\\T12") {
+                        if let Err(e) = send_result(&mut mame, b"AT\\T", !is_utvdev, send_long_result, false).await { // CONNECT 28800
                             log::error!("Can't talk to MAME: error={e}");
                             return;
                         }
