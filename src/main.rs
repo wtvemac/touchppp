@@ -582,7 +582,9 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                         is_56k_connect = false;
                     }
 
-                    if at_string.contains("AT*Y254") { // Seems to be used to patch the Si2456 firmware on my dev UTV box.
+                    // AT*Y254: Seems to be used to patch the Si2456 firmware on my dev UTV box.
+                    // AT\T11: sets a timeout to disconnect the line if X (11) minutes go past before a character is sent.
+                    if at_string.contains("AT*Y254") || at_string.contains("AT\\T") {
                         // Using a blanket "is_utvdev" since I only know one UTV dev box. Can change in the future.
                         is_utvdev = true;
                         has_dialed = false;
@@ -650,8 +652,8 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                             return;
                         }
                     // SiLabs AT string
-                    } else if at_string.contains("AT\\T12") {
-                        if let Err(e) = send_result(&mut mame, b"AT\\T", !is_utvdev, send_long_result, false).await { // CONNECT 28800
+                    } else if at_string.contains("AT\\T") {
+                        if let Err(e) = send_result(&mut mame, b"AT\\T", !is_utvdev, send_long_result, false).await {
                             log::error!("Can't talk to MAME: error={e}");
                             return;
                         }
@@ -663,7 +665,17 @@ async fn server_loop(start_cmd: &CmdOpts) -> Result<(), Box<dyn std::error::Erro
                             is_56k_connect = false;
                         }
 
-                        if is_msntv2 {
+                        if is_utvdev {
+                            if let Err(e) = send_silabs_connection_result(&mut mame, is_56k_modem && is_56k_connect, send_long_result, false).await {
+                                log::error!("Can't talk to MAME: error={e}");
+                                return;
+                            }
+
+                            if let Err(e) = start_ppp_loop(&mut mame, &local_program_command, &remote_socket_address).await {
+                                log::error!("Error in PPP loop: error={e}");
+                                return;
+                            }
+                        } else if is_msntv2 {
                             if let Err(e) = send_rockwell_connection_result(&mut mame, is_56k_modem && is_56k_connect, send_long_result, false).await {
                                 log::error!("Can't talk to MAME: error={e}");
                                 return;
